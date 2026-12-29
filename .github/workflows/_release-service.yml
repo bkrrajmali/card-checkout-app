@@ -1,0 +1,105 @@
+# Reusable workflow: the one place where the release steps are defined.
+# The five service workflows call it with their own name.
+name: Release service (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        required: true
+        type: string
+    secrets:
+      GITOPS_APP_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build, scan, push
+    if: vars.AWS_PUSH_ROLE_ARN != '' # skipped until the one-time setup is done
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write # lets AWS verify this run, so no AWS keys are stored
+    env:
+      SERVICE: ${{ inputs.service }}
+      IMAGE: ${{ vars.ECR_REGISTRY }}/banking-eks/${{ inputs.service }}:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/test-build-scan
+        with:
+          image: ${{ env.IMAGE }}
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_PUSH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - name: Push to ECR
+        run: |
+          # Tags are immutable, so a re-run of the same commit must not push again.
+          found=$(aws ecr batch-get-image --repository-name "banking-eks/$SERVICE" \
+            --image-ids "imageTag=$GITHUB_SHA" --query 'length(images)' --output text)
+          if [ "$found" = "0" ]; then
+            docker push "$IMAGE"
+          else
+            echo "$IMAGE is already in ECR"
+          fi
+
+  deploy-dev:
+    name: Set the dev version in Git
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SERVICE: ${{ inputs.service }}
+    steps:
+      - name: Get a short-lived token for the GitOps repo
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.GITOPS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.GITOPS_REPO }}
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ vars.GITOPS_REPO }}
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Commit the new dev version
+        env:
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+        run: |
+          file="releases/dev/$SERVICE.yaml"
+          mkdir -p releases/dev
+          printf 'service: %s\nimage:\n  tag: "%s"\n' "$SERVICE" "$GITHUB_SHA" > "$file"
+
+          git config user.name "$BOT"
+          git config user.email "$BOT@users.noreply.github.com"
+          git add "$file"
+          if git diff --cached --quiet; then
+            echo "dev already has this version"
+            exit 0
+          fi
+          git commit -m "dev: $SERVICE ${GITHUB_SHA::7}"
+
+          # Several services can finish together, so rebase and retry if another push won.
+          for attempt in 1 2 3 4 5; do
+            git push origin HEAD:main && exit 0
+            echo "push attempt $attempt lost the race, retrying"
+            sleep $((attempt * 2))
+            git pull --rebase origin main
+          done
+          exit 1

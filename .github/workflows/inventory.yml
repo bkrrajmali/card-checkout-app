@@ -1,0 +1,27 @@
+name: inventory
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**" # shared code, Dockerfile, requirements
+      - "!app/tests/**"
+      - "!app/bankapp/static/**" # the web page belongs to gateway
+      - "!app/bankapp/services/**" # other services' own files
+      - "app/bankapp/services/inventory.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-inventory
+
+jobs:
+  release:
+    uses: ./.github/workflows/_release-service.yml
+    with:
+      service: inventory
+    secrets:
+      GITOPS_APP_PRIVATE_KEY: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}

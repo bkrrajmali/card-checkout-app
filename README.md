@@ -22,6 +22,11 @@ app/
   bankapp/static/          the web page
   tests/                   unit tests, no database needed
 db/                        SQL files 01 to 05, run in that order
+.github/workflows/
+  pr.yml                   checks every pull request
+  gateway.yml ...          one per service: decides when it is released
+  _release-service.yml     how a service is released
+.github/actions/           shared test, build and scan steps
 ```
 
 ## Test and build
@@ -35,6 +40,14 @@ docker run --rm -p 8085:8080 -e APP_SERVICE=gateway card-checkout:local     # ht
 ```
 
 Gateway alone shows the page without orders, because it needs the other services.
+
+## Pipelines
+
+- **Pull request:** lint, unit tests, image build and Trivy scan. Nothing is pushed.
+- **Merge to `main`:** only the services whose files changed are built, scanned and pushed to ECR. The new version is then written to `releases/dev/` in [card-checkout-gitops](https://github.com/bkrrajmali/card-checkout-gitops). A change to shared code releases all five.
+- **Staging and prod:** promoted from `card-checkout-gitops`, with approvals.
+
+The release workflows need these repository variables: `AWS_REGION`, `ECR_REGISTRY`, `AWS_PUSH_ROLE_ARN`, `GITOPS_REPO` and `GITOPS_APP_CLIENT_ID`, and the secret `GITOPS_APP_PRIVATE_KEY`. They are skipped until `AWS_PUSH_ROLE_ARN` is set.
 
 ## Settings (environment variables)
 
