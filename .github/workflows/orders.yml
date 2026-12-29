@@ -1,0 +1,27 @@
+name: orders
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**" # shared code, Dockerfile, requirements
+      - "!app/tests/**"
+      - "!app/bankapp/static/**" # the web page belongs to gateway
+      - "!app/bankapp/services/**" # other services' own files
+      - "app/bankapp/services/orders.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-orders
+
+jobs:
+  release:
+    uses: ./.github/workflows/_release-service.yml
+    with:
+      service: orders
+    secrets:
+      GITOPS_APP_PRIVATE_KEY: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}

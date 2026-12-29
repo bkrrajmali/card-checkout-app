@@ -1,0 +1,26 @@
+name: gateway
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**" # shared code, Dockerfile, requirements, and the web page
+      - "!app/tests/**"
+      - "!app/bankapp/services/**" # other services' own files
+      - "app/bankapp/services/gateway.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-gateway
+
+jobs:
+  release:
+    uses: ./.github/workflows/_release-service.yml
+    with:
+      service: gateway
+    secrets:
+      GITOPS_APP_PRIVATE_KEY: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
